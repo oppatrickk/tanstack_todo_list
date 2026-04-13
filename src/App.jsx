@@ -1,9 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider } from '@tanstack/react-router'
 import { useState } from 'react'
+
+// ==========================================
+// 1. QUERY SETUP & API FUNCTIONS
+// ==========================================
+const queryClient = new QueryClient()
 
 const fetchTodos = async () => {
   const response = await fetch('https://jsonplaceholder.typicode.com/todos?_limit=5')
-  if (!response.ok) throw new Error('Failed to fetch tasks')
+  if (!response.ok) throw new Error('Failed to fetch')
   return response.json()
 }
 
@@ -11,21 +17,21 @@ const addTodo = async (newTask) => {
   const response = await fetch('https://jsonplaceholder.typicode.com/todos', {
     method: 'POST',
     body: JSON.stringify(newTask),
-    headers: { 'Content-type': 'application/json; charset=UTF-8' },
+    headers: { 'Content-type': 'application/json' },
   })
   return response.json()
 }
 
-// 1. The Delete API call
 const deleteTodo = async (id) => {
-  const response = await fetch(`https://jsonplaceholder.typicode.com/todos/${id}`, {
-    method: 'DELETE',
-  })
-  if (!response.ok) throw new Error('Failed to delete task')
+  const response = await fetch(`https://jsonplaceholder.typicode.com/todos/${id}`, { method: 'DELETE' })
+  if (!response.ok) throw new Error('Failed to delete')
   return id 
 }
 
-function App() {
+// ==========================================
+// 2. OUR TO-DO LIST COMPONENT
+// ==========================================
+function TodoList() {
   const [taskTitle, setTaskTitle] = useState('')
   const queryClient = useQueryClient()
 
@@ -36,107 +42,93 @@ function App() {
 
   const addMutation = useMutation({
     mutationFn: addTodo,
-    onSuccess: (newlyCreatedTask) => {
-      queryClient.setQueryData(['todos'], (oldTodos) => [...oldTodos, newlyCreatedTask])
+    onSuccess: (newTask) => {
+      queryClient.setQueryData(['todos'], (old) => [...old, newTask])
       setTaskTitle('')
     },
   })
 
-  // 2. The Optimistic Delete Mutation
   const deleteMutation = useMutation({
     mutationFn: deleteTodo,
-    
-    // Fire this IMMEDIATELY when the delete button is clicked
     onMutate: async (deletedId) => {
-      // Cancel any outgoing fetches so they don't overwrite our optimistic update
       await queryClient.cancelQueries({ queryKey: ['todos'] })
-
-      // Snapshot the previous value just in case the server fails
       const previousTodos = queryClient.getQueryData(['todos'])
-
-      // Optimistically remove the task from the UI cache right now
-      queryClient.setQueryData(['todos'], (oldTodos) => 
-        oldTodos.filter(todo => todo.id !== deletedId)
-      )
-
-      // Return the snapshot so we can use it if there's an error
+      queryClient.setQueryData(['todos'], (old) => old.filter(todo => todo.id !== deletedId))
       return { previousTodos }
     },
-    
-    // If the server request fails, roll back to the snapshot
-    onError: (err, deletedId, context) => {
+    onError: (err, id, context) => {
       queryClient.setQueryData(['todos'], context.previousTodos)
-      alert("Failed to delete the task on the server. Rolling back.")
     }
   })
 
-  const handleSubmit = (e) => {
-    e.preventDefault()
-    if (!taskTitle.trim()) return
-    addMutation.mutate({ title: taskTitle, completed: false, userId: 1 })
-  }
-
-  const containerStyle = { maxWidth: '600px', margin: '0 auto', padding: '2rem' }
-
-  if (isLoading) return <div style={containerStyle}><h2>Loading tasks... ⏳</h2></div>
-  if (isError) return <div style={containerStyle}><h2>Error: {error.message} ❌</h2></div>
+  if (isLoading) return <h2>Loading tasks... ⏳</h2>
+  if (isError) return <h2>Error: {error.message} ❌</h2>
 
   return (
-    <div style={containerStyle}>
-      <h1>TanStack To-Do List</h1>
-      
-      <form onSubmit={handleSubmit} style={{ marginBottom: '20px', display: 'flex', gap: '10px' }}>
-        <input
-          type="text"
-          value={taskTitle}
-          onChange={(e) => setTaskTitle(e.target.value)}
-          placeholder="Add a new task..."
-          style={{ flexGrow: 1, padding: '8px', borderRadius: '4px', border: '1px solid #ccc' }}
-        />
-        <button type="submit" disabled={addMutation.isPending} style={{ padding: '8px 16px' }}>
-          {addMutation.isPending ? 'Adding...' : 'Add Task'}
-        </button>
+    <div>
+      <h2>My Tasks</h2>
+      <form onSubmit={(e) => { e.preventDefault(); if(taskTitle) addMutation.mutate({ title: taskTitle, completed: false, userId: 1 }) }} style={{ marginBottom: '20px', display: 'flex', gap: '10px' }}>
+        <input type="text" value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} placeholder="New task..." style={{ flexGrow: 1, padding: '8px' }} />
+        <button type="submit" disabled={addMutation.isPending} style={{ padding: '8px' }}>Add</button>
       </form>
 
       <ul style={{ listStyle: 'none', padding: 0 }}>
         {todos.map(todo => (
-          <li 
-            key={todo.id} 
-            style={{ 
-              padding: '10px', 
-              border: '1px solid #ddd', 
-              marginBottom: '8px', 
-              borderRadius: '4px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between' // Spreads out the text and button
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center' }}>
-              <input type="checkbox" checked={todo.completed} readOnly style={{ marginRight: '10px' }} />
-              <span style={{ textDecoration: todo.completed ? 'line-through' : 'none' }}>
-                {todo.title}
-              </span>
-            </div>
-            
-            {/* 3. The Delete Button */}
-            <button 
-              onClick={() => deleteMutation.mutate(todo.id)}
-              style={{ 
-                background: '#ff4444', 
-                color: 'white', 
-                border: 'none', 
-                padding: '4px 8px', 
-                borderRadius: '4px', 
-                cursor: 'pointer' 
-              }}
-            >
-              Delete
-            </button>
+          <li key={todo.id} style={{ padding: '10px', border: '1px solid #ddd', marginBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ textDecoration: todo.completed ? 'line-through' : 'none' }}>{todo.title}</span>
+            <button onClick={() => deleteMutation.mutate(todo.id)} style={{ background: '#ff4444', color: 'white', border: 'none', padding: '4px 8px', cursor: 'pointer' }}>Delete</button>
           </li>
         ))}
       </ul>
     </div>
+  )
+}
+
+// ==========================================
+// 3. ROUTER SETUP
+// ==========================================
+const rootRoute = createRootRoute({
+  component: () => (
+    <div style={{ maxWidth: '600px', margin: '0 auto', padding: '2rem' }}>
+      <h1>My TanStack App</h1>
+      <nav style={{ display: 'flex', gap: '15px', marginBottom: '20px', borderBottom: '1px solid #ccc', paddingBottom: '10px' }}>
+        <Link to="/" style={{ textDecoration: 'none', color: 'blue' }}>To-Do List</Link>
+        <Link to="/about" style={{ textDecoration: 'none', color: 'blue' }}>About</Link>
+      </nav>
+      <Outlet />
+    </div>
+  ),
+})
+
+const indexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/',
+  component: TodoList, // <--- We plugged the TodoList in here!
+})
+
+const aboutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/about',
+  component: () => (
+    <div>
+      <h2>About This App ℹ️</h2>
+      <p>I successfully learned TanStack Query and Router in a single afternoon!</p>
+    </div>
+  ),
+})
+
+const routeTree = rootRoute.addChildren([indexRoute, aboutRoute])
+const router = createRouter({ routeTree })
+
+// ==========================================
+// 4. THE APP WRAPPER
+// ==========================================
+function App() {
+  return (
+    // QueryClientProvider wraps everything so the Router can access cached data
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   )
 }
 
