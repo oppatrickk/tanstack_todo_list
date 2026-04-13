@@ -7,20 +7,26 @@ const fetchTodos = async () => {
   return response.json()
 }
 
-// 1. A function to POST our new task to the server
 const addTodo = async (newTask) => {
   const response = await fetch('https://jsonplaceholder.typicode.com/todos', {
     method: 'POST',
     body: JSON.stringify(newTask),
     headers: { 'Content-type': 'application/json; charset=UTF-8' },
   })
-  return response.json() // Returns the new task with a generated ID
+  return response.json()
+}
+
+// 1. The Delete API call
+const deleteTodo = async (id) => {
+  const response = await fetch(`https://jsonplaceholder.typicode.com/todos/${id}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) throw new Error('Failed to delete task')
+  return id 
 }
 
 function App() {
   const [taskTitle, setTaskTitle] = useState('')
-  
-  // 2. Get access to the QueryClient so we can update our cache later
   const queryClient = useQueryClient()
 
   const { data: todos, isLoading, isError, error } = useQuery({
@@ -28,27 +34,46 @@ function App() {
     queryFn: fetchTodos,
   })
 
-  // 3. Set up the Mutation
-  const mutation = useMutation({
+  const addMutation = useMutation({
     mutationFn: addTodo,
-    // When the server successfully returns the new task...
     onSuccess: (newlyCreatedTask) => {
-      // ...we manually inject it into the 'todos' cache!
       queryClient.setQueryData(['todos'], (oldTodos) => [...oldTodos, newlyCreatedTask])
-      setTaskTitle('') // Clear the input field
+      setTaskTitle('')
     },
+  })
+
+  // 2. The Optimistic Delete Mutation
+  const deleteMutation = useMutation({
+    mutationFn: deleteTodo,
+    
+    // Fire this IMMEDIATELY when the delete button is clicked
+    onMutate: async (deletedId) => {
+      // Cancel any outgoing fetches so they don't overwrite our optimistic update
+      await queryClient.cancelQueries({ queryKey: ['todos'] })
+
+      // Snapshot the previous value just in case the server fails
+      const previousTodos = queryClient.getQueryData(['todos'])
+
+      // Optimistically remove the task from the UI cache right now
+      queryClient.setQueryData(['todos'], (oldTodos) => 
+        oldTodos.filter(todo => todo.id !== deletedId)
+      )
+
+      // Return the snapshot so we can use it if there's an error
+      return { previousTodos }
+    },
+    
+    // If the server request fails, roll back to the snapshot
+    onError: (err, deletedId, context) => {
+      queryClient.setQueryData(['todos'], context.previousTodos)
+      alert("Failed to delete the task on the server. Rolling back.")
+    }
   })
 
   const handleSubmit = (e) => {
     e.preventDefault()
     if (!taskTitle.trim()) return
-
-    // Trigger the mutation
-    mutation.mutate({
-      title: taskTitle,
-      completed: false,
-      userId: 1,
-    })
+    addMutation.mutate({ title: taskTitle, completed: false, userId: 1 })
   }
 
   const containerStyle = { maxWidth: '600px', margin: '0 auto', padding: '2rem' }
@@ -60,7 +85,6 @@ function App() {
     <div style={containerStyle}>
       <h1>TanStack To-Do List</h1>
       
-      {/* 4. The Form */}
       <form onSubmit={handleSubmit} style={{ marginBottom: '20px', display: 'flex', gap: '10px' }}>
         <input
           type="text"
@@ -69,12 +93,8 @@ function App() {
           placeholder="Add a new task..."
           style={{ flexGrow: 1, padding: '8px', borderRadius: '4px', border: '1px solid #ccc' }}
         />
-        <button 
-          type="submit" 
-          disabled={mutation.isPending} // Disable button while saving
-          style={{ padding: '8px 16px', cursor: 'pointer' }}
-        >
-          {mutation.isPending ? 'Adding...' : 'Add Task'}
+        <button type="submit" disabled={addMutation.isPending} style={{ padding: '8px 16px' }}>
+          {addMutation.isPending ? 'Adding...' : 'Add Task'}
         </button>
       </form>
 
@@ -88,13 +108,31 @@ function App() {
               marginBottom: '8px', 
               borderRadius: '4px',
               display: 'flex',
-              alignItems: 'center'
+              alignItems: 'center',
+              justifyContent: 'space-between' // Spreads out the text and button
             }}
           >
-            <input type="checkbox" checked={todo.completed} readOnly style={{ marginRight: '10px' }} />
-            <span style={{ textDecoration: todo.completed ? 'line-through' : 'none' }}>
-              {todo.title}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center' }}>
+              <input type="checkbox" checked={todo.completed} readOnly style={{ marginRight: '10px' }} />
+              <span style={{ textDecoration: todo.completed ? 'line-through' : 'none' }}>
+                {todo.title}
+              </span>
+            </div>
+            
+            {/* 3. The Delete Button */}
+            <button 
+              onClick={() => deleteMutation.mutate(todo.id)}
+              style={{ 
+                background: '#ff4444', 
+                color: 'white', 
+                border: 'none', 
+                padding: '4px 8px', 
+                borderRadius: '4px', 
+                cursor: 'pointer' 
+              }}
+            >
+              Delete
+            </button>
           </li>
         ))}
       </ul>
